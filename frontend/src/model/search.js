@@ -36,6 +36,7 @@ function useSearchManager() {
       str.includes('://open.spotify.com/playlist/') ||
       str.includes('://open.spotify.com/show/') ||
       str.includes('://open.spotify.com/artist/') ||
+      str.includes('://open.spotify.com/s/') ||
       isYouTubeURL(str)
     ) {
       return false
@@ -48,6 +49,7 @@ function useSearchManager() {
       str.includes('://open.spotify.com/track/') ||
       str.includes('://open.spotify.com/album/') ||
       str.includes('://open.spotify.com/playlist/') ||
+      str.includes('://open.spotify.com/s/') ||
       isYouTubeURL(str)
     )
   }

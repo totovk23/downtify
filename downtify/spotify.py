@@ -3,6 +3,10 @@
 Reads the public ``open.spotify.com/embed`` pages, which expose the same
 data the Spotify embedded player consumes. No client credentials, no
 authentication and no premium account are required.
+
+``parse_spotify_url`` is otherwise pure/offline, except for
+``open.spotify.com/s/{code}`` share links, which require one redirect
+lookup to learn the real type/id (see ``_expand_short_link``).
 """
 
 from __future__ import annotations
@@ -21,6 +25,13 @@ SPOTIFY_URL_RE = re.compile(
     r'(?:intl-[a-z]{2}/)?'
     r'(?P<type>track|album|playlist|artist|episode|show)/'
     r'(?P<id>[A-Za-z0-9]+)'
+)
+
+# Spotify's "copy link" share action increasingly hands out these short
+# links instead of the canonical /track|album|playlist/{id} form. They carry
+# no type/id of their own — only a 302 redirect to the real URL.
+SPOTIFY_SHORT_URL_RE = re.compile(
+    r'(?:https?://)?open\.spotify\.com/s/[A-Za-z0-9]+'
 )
 
 _USER_AGENT = (
@@ -44,6 +55,32 @@ _ALBUM_OPEN_PAGE_DATE_PUBLISHED = re.compile(
 )
 
 
+def _expand_short_link(url: str) -> str:
+    """Follow a ``open.spotify.com/s/{code}`` share link to its real URL.
+
+    The code carries no type/id — resolving it needs the redirect Spotify
+    serves, so this is the one branch where ``parse_spotify_url`` touches
+    the network. Falls back to the original URL on any failure so callers
+    still get a clean "not a Spotify URL" instead of a raised exception.
+    """
+
+    absolute = url if url.startswith('http') else f'https://{url}'
+    try:
+        response = requests.head(
+            absolute,
+            headers={'User-Agent': _USER_AGENT},
+            timeout=10,
+            allow_redirects=True,
+        )
+        response.raise_for_status()
+    except Exception:
+        logger.opt(exception=True).debug(
+            'Failed to expand Spotify short link: {}', url
+        )
+        return url
+    return response.url
+
+
 def parse_spotify_url(url: str) -> Optional[tuple[str, str]]:
     """Return ``(type, id)`` for a Spotify URL/URI or ``None`` if not one."""
 
@@ -55,6 +92,8 @@ def parse_spotify_url(url: str) -> Optional[tuple[str, str]]:
         except ValueError:
             return None
         return kind, sid
+    if SPOTIFY_SHORT_URL_RE.search(url):
+        url = _expand_short_link(url)
     match = SPOTIFY_URL_RE.search(url)
     if not match:
         return None

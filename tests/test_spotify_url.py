@@ -1,6 +1,12 @@
-"""Tests for parse_spotify_url() — pure URL parsing, no network calls."""
+"""Tests for parse_spotify_url() — pure URL parsing, no network calls.
+
+The one exception is the ``open.spotify.com/s/{code}`` short-link branch,
+which needs a redirect lookup; those tests mock ``requests.head``.
+"""
 
 from __future__ import annotations
+
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -76,6 +82,41 @@ def test_parse_uri_album():
 
 def test_parse_uri_malformed_returns_none():
     assert parse_spotify_url('spotify:onlyone') is None
+
+
+# ── short share links (open.spotify.com/s/{code}) ────────────────────────────
+
+
+def test_parse_short_link_resolves_via_redirect():
+    resolved = MagicMock()
+    resolved.url = (
+        'https://open.spotify.com/album/1DFixLWuPkv3KT3TnV35m3?si=abc'
+    )
+    resolved.raise_for_status = MagicMock()
+    with patch(
+        'downtify.spotify.requests.head', return_value=resolved
+    ) as head:
+        result = parse_spotify_url('https://open.spotify.com/s/QOIWCmE')
+    assert result == ('album', '1DFixLWuPkv3KT3TnV35m3')
+    head.assert_called_once()
+    assert head.call_args.kwargs['allow_redirects'] is True
+
+
+def test_parse_short_link_without_scheme():
+    resolved = MagicMock()
+    resolved.url = 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT'
+    resolved.raise_for_status = MagicMock()
+    with patch('downtify.spotify.requests.head', return_value=resolved):
+        result = parse_spotify_url('open.spotify.com/s/QOIWCmE')
+    assert result == ('track', '4cOdK2wGLETKBW3PvgPWqT')
+
+
+def test_parse_short_link_network_failure_returns_none():
+    with patch(
+        'downtify.spotify.requests.head', side_effect=ConnectionError('boom')
+    ):
+        result = parse_spotify_url('https://open.spotify.com/s/QOIWCmE')
+    assert result is None
 
 
 # ── invalid / non-Spotify ─────────────────────────────────────────────────────
