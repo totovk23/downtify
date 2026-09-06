@@ -36,6 +36,8 @@ def fetch(song: dict[str, Any], providers: list[str]) -> Optional[Lyrics]:
             continue
         try:
             result = _PROVIDER_FNS[name](song)
+            if result is None and name == 'lrclib':
+                result = _search_lrclib(song)
         except Exception:
             logger.exception('Lyrics provider {!r} failed', name)
             continue
@@ -87,6 +89,51 @@ def _fetch_lrclib(song: dict[str, Any]) -> Optional[Lyrics]:
 
     plain = (data.get('plainLyrics') or '').strip() or None
     synced = (data.get('syncedLyrics') or '').strip() or None
+    if not plain and not synced:
+        return None
+    return Lyrics(plain=plain, synced=synced)
+
+
+def _search_lrclib(song: dict[str, Any]) -> Optional[Lyrics]:
+    """Looser lookup for when the exact endpoint finds nothing.
+
+    ``/api/get`` matches on title, artist, album *and* duration at once,
+    so it answers 404 whenever any of them disagrees with lrclib's copy -
+    a different edition, a remaster a few seconds longer. Search matches
+    on title and artist alone, then the closest duration wins.
+    """
+
+    artists = song.get('artists') or []
+    title = (song.get('name') or '').strip()
+    if not title or not artists:
+        return None
+    try:
+        response = requests.get(
+            f'{LRCLIB_BASE}/search',
+            params={'track_name': title, 'artist_name': artists[0]},
+            headers={'User-Agent': _USER_AGENT},
+            timeout=10,
+        )
+        response.raise_for_status()
+        results = response.json()
+    except (requests.RequestException, ValueError):
+        logger.opt(exception=True).debug('lrclib search failed for {}', title)
+        return None
+    if not isinstance(results, list) or not results:
+        return None
+
+    duration = int(song.get('duration') or 0)
+    if duration:
+        results = [r for r in results if isinstance(r, dict)]
+        results.sort(key=lambda r: abs(int(r.get('duration') or 0) - duration))
+        # More than a few seconds apart is a different recording, not a
+        # different encode of the same one.
+        if abs(int(results[0].get('duration') or 0) - duration) > 8:
+            return None
+
+    best = results[0]
+    plain = (best.get('plainLyrics') or '').strip() or None
+    synced = (best.get('syncedLyrics') or '').strip() or None
     if not plain and not synced:
         return None
     return Lyrics(plain=plain, synced=synced)
