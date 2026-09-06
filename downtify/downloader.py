@@ -18,6 +18,7 @@ from mutagen.id3 import (
     ID3,
     TALB,
     TCON,
+    TDOR,
     TDRC,
     TIT2,
     TPE1,
@@ -25,6 +26,7 @@ from mutagen.id3 import (
     TPOS,
     TRCK,
     TXXX,
+    UFID,
     USLT,
 )
 from mutagen.mp3 import MP3
@@ -520,13 +522,43 @@ def _recording_date_for_tags(song: dict[str, Any]) -> str:
 
 
 def _album_artist_for_tags(artists: list[str]) -> Optional[str]:
+    """Fallback album artist for a track with no resolved album identity.
+
+    This used to return "Various Artists" whenever a track carried more
+    than one credit, which split every album that had a guest on some
+    tracks into two albums in Navidrome/Jellyfin/Plex. A featured guest
+    is a *track* credit, never an album one, so the lead artist wins.
+    Genuine compilations are detected per album in `downtify.album`,
+    which is the only place allowed to decide "Various Artists".
+    """
+
     if not artists:
         return None
-    if len(artists) > 1:
-        return 'Various Artists'
-    if re.search(r'\s*(?:,|，|&)\s*', artists[0]):
-        return 'Various Artists'
-    return artists[0]
+    lead = re.split(r'\s*(?:,|，|&|;)\s*', artists[0])[0].strip()
+    return lead or artists[0]
+
+
+def _mbids_for_tags(song: dict[str, Any]) -> dict[str, str]:
+    """Curated identifiers resolved once per album in `downtify.album`.
+
+    These are what let a media server group an album with certainty
+    instead of guessing from title/artist strings, so they are the real
+    fix for one album showing up as several.
+    """
+
+    keys = (
+        ('mb_album_id', 'MusicBrainz Album Id'),
+        ('mb_release_group_id', 'MusicBrainz Release Group Id'),
+        ('mb_album_artist_id', 'MusicBrainz Album Artist Id'),
+        ('mb_track_id', 'MusicBrainz Track Id'),
+        ('spotify_album_id', 'Downtify Album Id'),
+    )
+    out: dict[str, str] = {}
+    for field_name, tag_name in keys:
+        value = str(song.get(field_name) or '').strip()
+        if value:
+            out[tag_name] = value
+    return out
 
 
 def _release_type_for_tags(song: dict[str, Any]) -> str:
@@ -556,6 +588,8 @@ def embed_metadata(path: Path, song: dict[str, Any]) -> None:
     genre = (song.get('genre') or '').strip()
     release_type = _release_type_for_tags(song)
     cover_bytes = _download_cover(song.get('cover_url', ''))
+    mbids = _mbids_for_tags(song)
+    original_date = str(song.get('original_date') or '').strip()
     track_number, album_track_total = _album_track_index_for_tags(song)
     if track_number is None:
         logger.info(
@@ -600,6 +634,8 @@ def embed_metadata(path: Path, song: dict[str, Any]) -> None:
             track_number,
             album_track_total,
             release_type,
+            mbids,
+            original_date,
         )
     elif suffix in {'m4a', 'mp4', 'aac'}:
         _tag_mp4(
@@ -614,6 +650,8 @@ def embed_metadata(path: Path, song: dict[str, Any]) -> None:
             track_number,
             album_track_total,
             release_type,
+            mbids,
+            original_date,
         )
     elif suffix == 'flac':
         _tag_flac(
@@ -628,6 +666,8 @@ def embed_metadata(path: Path, song: dict[str, Any]) -> None:
             track_number,
             album_track_total,
             release_type,
+            mbids,
+            original_date,
         )
     elif suffix in {'ogg', 'oga'}:
         _tag_ogg_vorbis(
@@ -642,6 +682,8 @@ def embed_metadata(path: Path, song: dict[str, Any]) -> None:
             track_number,
             album_track_total,
             release_type,
+            mbids,
+            original_date,
         )
     elif suffix == 'opus':
         _tag_opus(
@@ -656,7 +698,28 @@ def embed_metadata(path: Path, song: dict[str, Any]) -> None:
             track_number,
             album_track_total,
             release_type,
+            mbids,
+            original_date,
         )
+
+
+# Vorbis/FLAC spell the MusicBrainz identifiers differently from ID3;
+# these are the names Picard writes and media servers look for.
+_VORBIS_MBID_KEYS = {
+    'MusicBrainz Album Id': 'MUSICBRAINZ_ALBUMID',
+    'MusicBrainz Release Group Id': 'MUSICBRAINZ_RELEASEGROUPID',
+    'MusicBrainz Album Artist Id': 'MUSICBRAINZ_ALBUMARTISTID',
+    'MusicBrainz Track Id': 'MUSICBRAINZ_TRACKID',
+    'Downtify Album Id': 'DOWNTIFY_ALBUMID',
+}
+
+
+def _vorbis_mbids(mbids: Optional[dict[str, str]]) -> dict[str, str]:
+    return {
+        _VORBIS_MBID_KEYS[desc]: value
+        for desc, value in (mbids or {}).items()
+        if desc in _VORBIS_MBID_KEYS
+    }
 
 
 def _tag_mp3(
@@ -671,6 +734,8 @@ def _tag_mp3(
     track_number: Optional[int],
     album_track_total: Optional[int],
     release_type: str = '',
+    mbids: Optional[dict[str, str]] = None,
+    original_date: str = '',
 ) -> None:
     audio = MP3(str(path), ID3=ID3)
     if audio.tags is None:
@@ -699,6 +764,12 @@ def _tag_mp3(
         audio.tags.add(TPOS(encoding=3, text='1'))
     if year:
         audio.tags.add(TDRC(encoding=3, text=year))
+    if original_date:
+        # Media servers take an album's date from the original
+        # release date when it is present, so a file missing it lands
+        # in an album of its own beside album-mates that have it.
+        audio.tags.delall('TDOR')
+        audio.tags.add(TDOR(encoding=3, text=original_date))
     if genre:
         audio.tags.add(TCON(encoding=3, text=genre))
     if release_type:
@@ -709,6 +780,17 @@ def _tag_mp3(
                 desc='MusicBrainz Album Type',
                 text=release_type,
             )
+        )
+    for desc, value in (mbids or {}).items():
+        audio.tags.delall(f'TXXX:{desc}')
+        audio.tags.add(TXXX(encoding=3, desc=desc, text=value))
+    recording_id = (mbids or {}).get('MusicBrainz Track Id', '')
+    if recording_id:
+        # Taggers and media servers read the recording MBID from UFID
+        # rather than TXXX, so write both rather than picking a side.
+        audio.tags.delall('UFID:http://musicbrainz.org')
+        audio.tags.add(
+            UFID(owner='http://musicbrainz.org', data=recording_id.encode())
         )
     if cover_bytes:
         audio.tags.add(
@@ -735,6 +817,8 @@ def _tag_mp4(
     track_number: Optional[int],
     album_track_total: Optional[int],
     release_type: str = '',
+    mbids: Optional[dict[str, str]] = None,
+    original_date: str = '',
 ) -> None:
     audio = MP4(str(path))
     audio['\xa9nam'] = title
@@ -751,11 +835,19 @@ def _tag_mp4(
         audio['disk'] = [(1, 0)]
     if year:
         audio['\xa9day'] = year
+    if original_date:
+        audio['----:com.apple.iTunes:ORIGINALDATE'] = [
+            MP4FreeForm(original_date.encode('utf-8'))
+        ]
     if genre:
         audio['\xa9gen'] = genre
     if release_type:
         audio['----:com.apple.iTunes:MusicBrainz Album Type'] = [
             MP4FreeForm(release_type.encode('utf-8'))
+        ]
+    for desc, value in (mbids or {}).items():
+        audio[f'----:com.apple.iTunes:{desc}'] = [
+            MP4FreeForm(value.encode('utf-8'))
         ]
     if cover_bytes:
         audio['covr'] = [
@@ -776,6 +868,8 @@ def _tag_flac(
     track_number: Optional[int],
     album_track_total: Optional[int],
     release_type: str = '',
+    mbids: Optional[dict[str, str]] = None,
+    original_date: str = '',
 ) -> None:
     audio = FLAC(str(path))
     audio['title'] = title
@@ -793,10 +887,14 @@ def _tag_flac(
         audio['discnumber'] = '1'
     if year:
         audio['date'] = year
+    if original_date:
+        audio['originaldate'] = original_date
     if genre:
         audio['genre'] = genre
     if release_type:
         audio['releasetype'] = release_type
+    for key, value in _vorbis_mbids(mbids).items():
+        audio[key] = value
     if cover_bytes:
         picture = Picture()
         picture.data = cover_bytes
@@ -819,6 +917,8 @@ def _tag_ogg_vorbis(
     track_number: Optional[int],
     album_track_total: Optional[int],
     release_type: str = '',
+    mbids: Optional[dict[str, str]] = None,
+    original_date: str = '',
 ) -> None:
     audio = OggVorbis(str(path))
     _apply_vorbis_comments(
@@ -833,6 +933,8 @@ def _tag_ogg_vorbis(
         track_number,
         album_track_total,
         release_type,
+        mbids,
+        original_date,
     )
     audio.save()
 
@@ -849,6 +951,8 @@ def _tag_opus(
     track_number: Optional[int],
     album_track_total: Optional[int],
     release_type: str = '',
+    mbids: Optional[dict[str, str]] = None,
+    original_date: str = '',
 ) -> None:
     audio = OggOpus(str(path))
     _apply_vorbis_comments(
@@ -863,6 +967,8 @@ def _tag_opus(
         track_number,
         album_track_total,
         release_type,
+        mbids,
+        original_date,
     )
     audio.save()
 
@@ -879,6 +985,8 @@ def _apply_vorbis_comments(
     track_number: Optional[int],
     album_track_total: Optional[int],
     release_type: str = '',
+    mbids: Optional[dict[str, str]] = None,
+    original_date: str = '',
 ):
     audio['title'] = title
     if artists:
@@ -895,8 +1003,12 @@ def _apply_vorbis_comments(
         audio['DISCNUMBER'] = '1'
     if year:
         audio['date'] = year
+    if original_date:
+        audio['ORIGINALDATE'] = original_date
     if release_type:
         audio['RELEASETYPE'] = release_type
+    for key, value in _vorbis_mbids(mbids).items():
+        audio[key] = value
     if genre:
         audio['genre'] = genre
     if cover_bytes:

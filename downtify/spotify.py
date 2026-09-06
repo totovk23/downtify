@@ -442,10 +442,17 @@ def _track_dict(
     fallback_album: str = '',
     fallback_cover: str = '',
     fallback_release_date: str = '',
+    fallback_album_id: str = '',
 ) -> dict[str, Any]:
     duration_ms = entity.get('duration') or entity.get('duration_ms') or 0
     album = entity.get('album') or {}
     album_name = album.get('name', '') if isinstance(album, dict) else ''
+    album_id = ''
+    if isinstance(album, dict):
+        album_id = str(
+            album.get('id') or _id_from_uri(album.get('uri', '')) or ''
+        )
+    album_id = album_id or fallback_album_id
     cover = _cover_url(entity) or fallback_cover
     names = _artist_names(entity)
     release_date = _release_date_str(entity)
@@ -467,6 +474,7 @@ def _track_dict(
         'artists': names,
         'artist': ', '.join(names),
         'album_name': album_name or fallback_album,
+        'spotify_album_id': album_id,
         'cover_url': cover,
         'duration': int(int(duration_ms) / 1000) if duration_ms else 0,
         'url': f'https://open.spotify.com/track/{track_id}'
@@ -522,6 +530,7 @@ def album_tracks_from_id(album_id: str) -> list[dict[str, Any]]:
             fallback_album=album_name,
             fallback_cover=cover,
             fallback_release_date=album_release_date,
+            fallback_album_id=album_id,
         )
         row['track_number'] = tracklist_slot
         row['album_track_total'] = album_track_total

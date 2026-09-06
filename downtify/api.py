@@ -52,6 +52,7 @@ from fastapi import (
 )
 from loguru import logger
 
+from . import album as album_mod
 from . import m3u, providers, spotify
 from .downloader import Downloader
 from .monitor import PlaylistMonitorDB, check_playlist
@@ -469,6 +470,20 @@ async def _process_batch(
             logger.exception(
                 'Failed to resolve playlist name for {}', playlist_url
             )
+
+    # Resolve each album's identity once for the whole batch. Doing it
+    # per track is what used to tag album-mates inconsistently and split
+    # one album into several in the media server.
+    try:
+        songs, _identities = await asyncio.to_thread(
+            album_mod.canonicalize, songs
+        )
+    except Exception:
+        logger.exception('Album identity resolution failed; tagging as-is')
+    for song, song_id in zip(songs, job_ids):
+        job = state.download_jobs.get(song_id)
+        if job is not None:
+            job['song'] = song
 
     async def _bounded(song: dict[str, Any], song_id: str) -> dict[str, Any]:
         try:

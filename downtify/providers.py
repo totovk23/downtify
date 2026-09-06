@@ -1613,6 +1613,33 @@ def youtube_music_track_index_for_match(
     return tn, fb_total
 
 
+def _enrich_track_level_only(
+    enriched: dict[str, Any], match: dict[str, Any]
+) -> dict[str, Any]:
+    """Fill only what cannot contradict a resolved album identity.
+
+    Cover art and the artist credit belong to the track; album title,
+    album artist, release date and track totals do not.
+    """
+
+    if not enriched.get('cover_url'):
+        thumbs = match.get('thumbnails') or []
+        if thumbs:
+            enriched['cover_url'] = _upgrade_thumbnail(
+                thumbs[-1].get('url', '')
+            )
+    if not enriched.get('artists'):
+        yt_meta = _result_to_song(match)
+        if yt_meta and yt_meta.get('artists'):
+            enriched['artists'] = yt_meta['artists']
+            enriched['artist'] = ', '.join(yt_meta['artists'])
+    if not enriched.get('track_number'):
+        yt_n, _ = youtube_music_track_index_for_match(match, enriched)
+        if yt_n is not None:
+            enriched['track_number'] = yt_n
+    return enriched
+
+
 def enrich_from_match(
     song: dict[str, Any], match: Optional[dict[str, Any]]
 ) -> dict[str, Any]:
@@ -1625,6 +1652,13 @@ def enrich_from_match(
         match,
     )
     enriched = dict(song)
+    if enriched.get('album_locked'):
+        # The album this track belongs to was already resolved once, for
+        # the whole album, in `downtify.album`. A per-track YT Music hit
+        # is exactly what used to disagree with its album-mates - or
+        # match a *different* release that merely shares the title - so
+        # it may only fill in track-level gaps from here on.
+        return _enrich_track_level_only(enriched, match)
     if not enriched.get('album_name'):
         album = match.get('album') or {}
         if isinstance(album, dict) and album.get('name'):
