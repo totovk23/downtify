@@ -145,11 +145,16 @@ export default {
     subtitle: 'Tweak how Downtify fetches and tags your music.',
     audioSource: 'Audio source',
     lyricsSource: 'Lyrics source',
-    lyricsHint: 'only lrclib is active',
+    lyricsHint: 'combined; synced wins',
     downloadLyrics: 'Download lyrics',
     downloadLyricsHint:
       'Embed lyrics in audio files and write .lrc sidecar files',
     lyricsProvider: 'Provider',
+    lyricsProviderHint: {
+      lrclib: 'Western catalogue',
+      netease: 'broad coverage, strong on Chinese catalogue',
+      qqmusic: 'best for Chinese catalogue',
+    },
     format: 'Format',
     quality: 'Quality',
     qualityIgnored: 'ignored (lossless)',

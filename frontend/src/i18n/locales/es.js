@@ -148,11 +148,16 @@ export default {
     subtitle: 'Ajusta cómo Downtify descarga y etiqueta tu música.',
     audioSource: 'Fuente de audio',
     lyricsSource: 'Fuente de letras',
-    lyricsHint: 'solo lrclib está activo',
+    lyricsHint: 'se combinan; gana la sincronizada',
     downloadLyrics: 'Descargar letras',
     downloadLyricsHint:
       'Incrusta letras en los archivos de audio y escribe archivos .lrc',
     lyricsProvider: 'Proveedor',
+    lyricsProviderHint: {
+      lrclib: 'catálogo occidental',
+      netease: 'buena cobertura general y catálogo chino',
+      qqmusic: 'la mejor para catálogo chino',
+    },
     format: 'Formato',
     quality: 'Calidad',
     qualityIgnored: 'ignorada (sin pérdidas)',

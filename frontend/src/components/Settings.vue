@@ -103,19 +103,33 @@
               {{ t('settings.lyricsHint') }}
             </span>
           </div>
-          <select
-            class="select w-full rounded-xl bg-base-100/85 border border-white/10 focus:border-primary/60 disabled:opacity-40"
-            v-model="sm.settings.value.lyrics_providers[0]"
-            :disabled="!sm.settings.value.download_lyrics"
+          <div
+            class="rounded-xl bg-base-100/85 border border-white/10 divide-y divide-white/5"
+            :class="{
+              'opacity-40 pointer-events-none':
+                !sm.settings.value.download_lyrics,
+            }"
           >
-            <option
+            <label
               v-for="provider in sm.settingsOptions.lyrics_providers"
               :key="provider"
-              :value="provider"
+              class="flex items-center gap-3 px-3 py-2 cursor-pointer"
             >
-              {{ provider }}
-            </option>
-          </select>
+              <input
+                type="checkbox"
+                class="checkbox checkbox-sm checkbox-primary"
+                :value="provider"
+                v-model="sm.settings.value.lyrics_providers"
+                :disabled="!sm.settings.value.download_lyrics"
+              />
+              <span class="flex-1 text-sm">
+                <span class="block">{{ provider }}</span>
+                <span class="block text-[11px] text-base-content/50">
+                  {{ t(`settings.lyricsProviderHint.${provider}`) }}
+                </span>
+              </span>
+            </label>
+          </div>
         </div>
 
         <!-- Format & bitrate -->

@@ -93,4 +93,4 @@ Downtify embeds the following tags in every downloaded file, regardless of forma
 | Album | Spotify embed |
 | Year | Spotify embed (track-level fetch) |
 | Album art | Spotify embed (track-level cover) |
-| Lyrics | lrclib (if enabled) |
+| Lyrics | lrclib, NetEase, QQ Music (whichever are enabled) |

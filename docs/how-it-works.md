@@ -51,7 +51,7 @@ For YouTube URLs entered directly, this step is skipped — Downtify downloads t
 | Album | Yes |
 | Year | Yes |
 | Album art (JPEG) | Yes |
-| Lyrics (plain + synced) | Yes, if lrclib returns a result |
+| Lyrics (plain + synced) | Yes, if any enabled provider returns a result |
 
 The exact ID3/Vorbis/MP4 tags used depend on the output format. See [Lyrics](features/lyrics.md) for details on how lyrics are embedded.
 

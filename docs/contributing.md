@@ -76,7 +76,7 @@ downtify/
 │   ├── spotify.py     # Spotify embed scraping
 │   ├── providers.py   # YouTube Music search
 │   ├── monitor.py     # Playlist monitor
-│   ├── lyrics.py      # lrclib integration
+│   ├── lyrics.py      # lrclib / netease / qqmusic integration
 │   └── m3u.py         # M3U generation
 ├── frontend/          # Vue 3 + Vite frontend
 │   └── src/

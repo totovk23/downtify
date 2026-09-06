@@ -150,11 +150,16 @@ export default {
       'Προσαρμόστε τον τρόπο με τον οποίο το Downtify ανακτά και προσθέτει μεταδεδομένα στη μουσική σας.',
     audioSource: 'Πηγή ήχου',
     lyricsSource: 'Πηγή στίχων',
-    lyricsHint: 'μόνο το lrclib είναι ενεργό',
+    lyricsHint: 'συνδυάζονται· κερδίζει η συγχρονισμένη',
     downloadLyrics: 'Λήψη στίχων',
     downloadLyricsHint:
       'Ενσωμάτωση στίχων στα αρχεία ήχου και δημιουργία συνοδευτικών αρχείων .lrc',
     lyricsProvider: 'Πάροχος',
+    lyricsProviderHint: {
+      lrclib: 'δυτικός κατάλογος',
+      netease: 'ευρεία κάλυψη, ισχυρό σε κινεζικό κατάλογο',
+      qqmusic: 'το καλύτερο για κινεζικό κατάλογο',
+    },
     format: 'Μορφή αρχείου',
     quality: 'Ποιότητα',
     qualityIgnored: 'αγνοείται (lossless)',

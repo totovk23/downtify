@@ -26,7 +26,7 @@ downtify/
   downloader.py        # yt-dlp wrapper, file naming, sanitization
   spotify.py           # open.spotify.com/embed scraping + anonymous-token playlist pagination
   providers.py         # YouTube/yt-music search + match scoring
-  lyrics.py            # lrclib lookup, USLT/©lyr/Vorbis embedding, .lrc sidecar
+  lyrics.py            # lrclib/netease/qqmusic lookup, USLT/©lyr/Vorbis embedding, .lrc sidecar
   m3u.py               # M3U/M3U8 playlist generation
   monitor.py           # Playlist watcher (sqlite-backed), incremental sync
   telemetry.py         # Optional anonymous metrics
@@ -64,7 +64,8 @@ Version bump: `make version 2.7.1` — runs `version.sh`, rebuilds the frontend,
 - **Spotify embed schema**: playlist tracks expose `subtitle` (joined artist string), **not** an `artists` list, and have **no per-track cover** — fall back to the playlist cover. See `downtify/spotify.py`.
 - **Playlist size cap**: the embed endpoint caps at ~50–100 tracks. Full playlists require the anonymous token + `api.spotify.com` pagination path already implemented in `spotify.py`. Don't replace it with the embed-only path.
 - **yt-dlp anti-bot**: defaults use `player_client=tv,mweb` plus cookies / IPv4 env knobs. If YouTube returns "Sign in to confirm" errors, tune these in `downloader.py` rather than switching extractors.
-- **Lyrics**: only `lrclib` is wired end-to-end. `genius` / `musixmatch` / `azlyrics` exist as UI stubs — do not claim they work in docs.
+- **Lyrics**: `lrclib`, `netease` (music.163.com) and `qqmusic` are wired end-to-end and run together — `fetch()` asks every enabled provider and the first *synced* result wins, since a plain-text hit must never end the search. `genius` / `musixmatch` / `azlyrics` are accepted as no-ops for old settings — do not claim they work in docs.
+- **NetEase/QQ endpoints**: both need a browser User-Agent *and* a `Referer` from their own site or they answer 403. NetEase's `/api/search/get/web` now returns an encrypted blob — use `/api/cloudsearch/pc`. QQ's `client_search_cgi` is gone — use `search_for_qq_cp`.
 - **Tag embedding**: cover art and lyrics must round-trip across MP3 (ID3 APIC/USLT), FLAC (Picture/Vorbis), M4A (`covr`/`©lyr`), Opus/Vorbis. The cover-extraction code in `main.py:_extract_cover` is the canonical reader — mirror its container handling when adding new formats.
 
 ## Testing

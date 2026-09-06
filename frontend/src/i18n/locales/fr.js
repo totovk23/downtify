@@ -152,11 +152,16 @@ export default {
       'Personnalisez la manière dont Downtify récupère et étiquette votre musique.',
     audioSource: 'Source audio',
     lyricsSource: 'Source des paroles',
-    lyricsHint: 'Seul lrclib est actif',
+    lyricsHint: 'combinés ; la synchronisée gagne',
     downloadLyrics: 'Télécharger les paroles',
     downloadLyricsHint:
       'Intégrer des paroles dans des fichiers audio et créer des fichiers .lrc associés',
     lyricsProvider: 'Fournisseurs',
+    lyricsProviderHint: {
+      lrclib: 'catalogue occidental',
+      netease: 'large couverture, solide sur le catalogue chinois',
+      qqmusic: 'idéal pour le catalogue chinois',
+    },
     format: 'Format',
     quality: 'Qualité',
     qualityIgnored: 'ignoré (sans perte)',

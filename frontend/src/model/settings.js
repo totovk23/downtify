@@ -4,7 +4,7 @@ import API from '/src/model/api'
 
 const settings = ref({
   audio_providers: [''],
-  lyrics_providers: [''],
+  lyrics_providers: [],
   download_lyrics: true,
   format: '',
   bitrate: '320',
@@ -18,7 +18,7 @@ const settings = ref({
 
 const settingsOptions = {
   audio_providers: ['youtube', 'youtube-music'],
-  lyrics_providers: ['lrclib', 'genius', 'musixmatch', 'azlyrics'],
+  lyrics_providers: ['lrclib', 'netease', 'qqmusic'],
   format: ['mp3', 'flac', 'ogg', 'opus', 'm4a'],
   bitrate: ['128', '192', '256', '320'],
   max_parallel_downloads: [1, 2, 3, 5, 8],
@@ -37,6 +37,12 @@ API.getSettings().then((res) => {
 export function useSettingsManager() {
   const isSaved = ref()
   function saveSettings() {
+    // Checkbox binding appends in click order, and the backend reads the
+    // order as a preference. Ticking a box should not silently demote
+    // the ones already ticked, so restore the listed order.
+    settings.value.lyrics_providers = settingsOptions.lyrics_providers.filter(
+      (p) => settings.value.lyrics_providers.includes(p)
+    )
     console.log('Saving settings:', settings.value)
     API.setSettings(settings.value).then((res) => {
       if (res.status === 200) {

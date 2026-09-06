@@ -86,7 +86,7 @@ Spotify's official API gates downloads behind a Premium subscription. Downtify t
 <a href="features/lyrics/" class="mini-card">
   <span class="mini-card__icon">📝</span>
   <span class="mini-card__title">Lyrics built-in</span>
-  <span class="mini-card__text">Plain and time-synced lyrics fetched from lrclib and embedded in the file.</span>
+  <span class="mini-card__text">Plain and time-synced lyrics fetched from lrclib, NetEase and QQ Music, embedded in the file.</span>
 </a>
 
 <a href="features/player/" class="mini-card">

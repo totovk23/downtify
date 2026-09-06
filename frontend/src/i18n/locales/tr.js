@@ -145,11 +145,16 @@ export default {
       "Downtify'ın müziklerini nasıl indirdiğini ve kaydettiğini ayarla.",
     audioSource: 'Şarkı kaynağı',
     lyricsSource: 'Şarkı sözleri kaynağı',
-    lyricsHint: 'yalnızca lrclib aktiftir',
+    lyricsHint: 'birlikte kullanılır; senkron olan kazanır',
     downloadLyrics: 'Şarkı sözlerini indir',
     downloadLyricsHint:
       'Şarkı sözleri ses dosyalarına gömülür ve .lrc dosyaları oluşturulur',
     lyricsProvider: 'Kaynak',
+    lyricsProviderHint: {
+      lrclib: 'Batı kataloğu',
+      netease: 'geniş kapsam, Çin kataloğunda güçlü',
+      qqmusic: 'Çin kataloğu için en iyisi',
+    },
     format: 'Format',
     quality: 'Kalite',
     qualityIgnored: 'ayar kullanılmıyor (tam kalite)',
