@@ -368,8 +368,10 @@ def _run_lyrics_backfill(root: Path, apply: bool) -> None:
 
     stats = retag.apply_lyrics(candidates, {r['path']: r for r in rows})
     logger.info(
-        'Letras: {} sincronizadas nuevas, {} solo texto, {} ya estaban '
-        'completas, {} lrclib no tiene, {} fallidas',
+        'Letras: {} desde .lrc existente, {} sincronizadas nuevas, '
+        '{} solo texto, {} ya estaban completas, {} lrclib no tiene, '
+        '{} fallidas',
+        stats['from_sidecar'],
         stats['synced'],
         stats['plain_only'],
         stats['nothing_to_add'],

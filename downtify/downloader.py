@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import os
 import re
-import re as _re
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -1037,7 +1036,12 @@ def embed_lyrics(path: Path, lyrics: 'lyrics_mod.Lyrics') -> None:
                 'Could not write LRC sidecar {}', sidecar
             )
 
-    text = lyrics.plain or _strip_lrc_timestamps(lyrics.synced or '')
+    # Embed the synced version, timestamps and all, when there is one.
+    # A .lrc sidecar alone is not enough: media servers (Navidrome among
+    # them) read lyrics from the tag and detect that they are synced by
+    # finding the timestamps in it, so stripping them here is what left
+    # a whole library showing plain lyrics that do not follow along.
+    text = lyrics.synced or lyrics.plain or ''
     if not text:
         return
 
@@ -1065,10 +1069,3 @@ def embed_lyrics(path: Path, lyrics: 'lyrics_mod.Lyrics') -> None:
         audio = OggOpus(str(path))
         audio['lyrics'] = text
         audio.save()
-
-
-def _strip_lrc_timestamps(synced: str) -> str:
-    cleaned = _re.sub(r'\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]', '', synced)
-    return '\n'.join(
-        line.strip() for line in cleaned.splitlines() if line.strip()
-    )

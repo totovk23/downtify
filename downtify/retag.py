@@ -21,6 +21,7 @@ Two deliberate constraints:
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -509,6 +510,47 @@ class LyricsCandidate:
         return self.got_synced or self.got_plain
 
 
+_LRC_TIMESTAMP = re.compile(r'\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]')
+
+
+def _embedded_lyrics(path: Path) -> str:
+    """The lyrics text stored in the file's tag, empty when there is none."""
+
+    try:
+        audio = MutagenFile(str(path))
+    except Exception:
+        return ''
+    tags = getattr(audio, 'tags', None)
+    if not tags:
+        return ''
+    try:
+        for key in tags.keys():
+            name = str(key).lower()
+            if name.startswith('uslt') or name in {
+                'lyrics',
+                '\xa9lyr',
+                'unsyncedlyrics',
+            }:
+                value = tags[key]
+                text = getattr(value, 'text', value)
+                if isinstance(text, list):
+                    text = text[0] if text else ''
+                return str(text)
+    except Exception:
+        return ''
+    return ''
+
+
+def _is_synced(text: str) -> bool:
+    """True when the text carries LRC timestamps.
+
+    This is how a media server decides whether lyrics can follow along,
+    so it is also how we decide whether a file still needs work.
+    """
+
+    return bool(_LRC_TIMESTAMP.search(text or ''))
+
+
 def _has_embedded_lyrics(path: Path) -> bool:
     try:
         audio = MutagenFile(str(path))
@@ -528,24 +570,27 @@ def _has_embedded_lyrics(path: Path) -> bool:
 
 
 def lyrics_candidates(rows: list[dict[str, Any]]) -> list[LyricsCandidate]:
-    """Files missing a synced ``.lrc`` sidecar.
+    """Files whose embedded lyrics are not synced.
 
-    Deliberately includes files that already carry embedded lyrics: the
-    embedded copy is plain text, and a synced sidecar is what lets a
-    player follow along. Nothing is fetched here - a dry run stays
-    offline, so the count is of candidates, not of hits.
+    The tag is what matters, not the sidecar: media servers read lyrics
+    from the tag and decide they are synced by finding timestamps there,
+    so a file with a .lrc beside it but plain text inside still needs
+    work. Files that already carry a sidecar are resolved from it
+    offline. Nothing is fetched here - a dry run stays offline, so the
+    count is of candidates, not of hits.
     """
 
     out: list[LyricsCandidate] = []
     for row in rows:
         path = Path(row['path'])
-        if path.with_suffix('.lrc').exists():
+        embedded = _embedded_lyrics(path)
+        if _is_synced(embedded):
             continue
         out.append(
             LyricsCandidate(
                 path=str(path),
-                has_embedded=_has_embedded_lyrics(path),
-                has_sidecar=False,
+                has_embedded=bool(embedded),
+                has_sidecar=path.with_suffix('.lrc').exists(),
             )
         )
     return out
@@ -556,22 +601,50 @@ def apply_lyrics(
     rows_by_path: dict[str, dict[str, Any]],
     providers: Optional[list[str]] = None,
 ) -> dict[str, int]:
-    """Fetch and write lyrics for each candidate. Writes to disk."""
+    """Give each candidate synced lyrics in its tag. Writes to disk.
+
+    A sidecar that is already there is used as-is, so a library that has
+    been through this once costs no requests the second time.
+    """
 
     providers = providers or ['lrclib']
     stats = {
+        'from_sidecar': 0,
         'synced': 0,
         'plain_only': 0,
-        # lrclib had only plain lyrics for a file that already has
-        # them: a hit, but nothing worth writing.
+        # lrclib had only plain lyrics for a file that already has them:
+        # a hit, but nothing worth writing.
         'nothing_to_add': 0,
         'not_found': 0,
         'failed': 0,
     }
     for candidate in candidates:
         path = Path(candidate.path)
+        if not path.exists():
+            stats['failed'] += 1
+            continue
+
+        sidecar = path.with_suffix('.lrc')
+        if candidate.has_sidecar:
+            try:
+                text = sidecar.read_text(encoding='utf-8')
+            except OSError:
+                text = ''
+            if _is_synced(text):
+                try:
+                    embed_lyrics(path, lyrics_mod.Lyrics(synced=text))
+                except Exception:
+                    logger.opt(exception=True).warning(
+                        'Could not embed lyrics into {}', path.name
+                    )
+                    stats['failed'] += 1
+                    continue
+                candidate.got_synced = True
+                stats['from_sidecar'] += 1
+                continue
+
         row = rows_by_path.get(candidate.path)
-        if row is None or not path.exists():
+        if row is None:
             stats['failed'] += 1
             continue
         time.sleep(_LYRICS_MIN_INTERVAL)
@@ -586,24 +659,16 @@ def apply_lyrics(
         if found is None or not found.has_any():
             stats['not_found'] += 1
             continue
+        if not found.synced and candidate.has_embedded:
+            # Plain lyrics are already in the tag; nothing to write.
+            stats['nothing_to_add'] += 1
+            continue
 
         candidate.got_synced = bool(found.synced)
         candidate.got_plain = bool(found.plain)
         try:
-            if candidate.has_embedded and not found.synced:
-                # The file already carries plain lyrics and lrclib has no
-                # synced copy, so there is nothing to write.
-                stats['nothing_to_add'] += 1
-                continue
-            if candidate.has_embedded:
-                # Keep whatever is already embedded and just add the
-                # sidecar, rather than overwriting a good copy.
-                path.with_suffix('.lrc').write_text(
-                    found.synced, encoding='utf-8'
-                )
-            else:
-                embed_lyrics(path, found)
-        except OSError:
+            embed_lyrics(path, found)
+        except Exception:
             logger.opt(exception=True).warning(
                 'Could not write lyrics for {}', path.name
             )

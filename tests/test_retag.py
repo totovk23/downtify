@@ -259,26 +259,34 @@ def _mk(tmp_path, name, sidecar=False):
     return path
 
 
-def test_files_with_a_sidecar_are_not_candidates(tmp_path, monkeypatch):
-    con = _mk(tmp_path, 'con.mp3', sidecar=True)
-    sin = _mk(tmp_path, 'sin.mp3')
-    monkeypatch.setattr(retag, '_has_embedded_lyrics', lambda _p: False)
-    rows = [{'path': str(con)}, {'path': str(sin)}]
+def test_a_tag_that_is_already_synced_is_not_a_candidate(
+    tmp_path, monkeypatch
+):
+    listo = _mk(tmp_path, 'listo.mp3')
+    plano = _mk(tmp_path, 'plano.mp3')
+    monkeypatch.setattr(
+        retag,
+        '_embedded_lyrics',
+        lambda p: '[00:12.00] linea' if 'listo' in str(p) else 'sin marcas',
+    )
+    rows = [{'path': str(listo)}, {'path': str(plano)}]
     cands = retag.lyrics_candidates(rows)
-    assert [c.path for c in cands] == [str(sin)]
+    assert [c.path for c in cands] == [str(plano)]
 
 
-def test_embedded_lyrics_without_a_sidecar_still_count(tmp_path, monkeypatch):
-    """The curated library's shape: plain lyrics in the tag, no .lrc.
+def test_a_sidecar_does_not_excuse_a_plain_tag(tmp_path, monkeypatch):
+    """The library's shape after the first pass: a .lrc beside the file
+    but plain text inside it.
 
-    A synced sidecar is what lets a player follow along, so these files
-    are candidates even though they are not lyric-less.
+    A media server reads lyrics from the tag and decides they are synced
+    by finding timestamps there, so the sidecar alone changes nothing.
     """
 
-    path = _mk(tmp_path, 'song.mp3')
-    monkeypatch.setattr(retag, '_has_embedded_lyrics', lambda _p: True)
+    path = _mk(tmp_path, 'song.mp3', sidecar=True)
+    monkeypatch.setattr(retag, '_embedded_lyrics', lambda _p: 'sin marcas')
     cands = retag.lyrics_candidates([{'path': str(path)}])
     assert len(cands) == 1
+    assert cands[0].has_sidecar
     assert cands[0].has_embedded
 
 
@@ -293,27 +301,28 @@ def test_a_dry_run_never_asks_lrclib(tmp_path, monkeypatch):
     retag.lyrics_candidates([{'path': str(path)}])
 
 
-def test_existing_embedded_lyrics_are_not_overwritten(tmp_path, monkeypatch):
-    """Only the sidecar is added; the tag keeps whatever it had."""
+def test_an_existing_sidecar_is_used_without_asking_lrclib(
+    tmp_path, monkeypatch
+):
+    """A second pass over a library it already filled costs no requests."""
 
-    path = _mk(tmp_path, 'song.mp3')
+    path = _mk(tmp_path, 'song.mp3', sidecar=True)
     monkeypatch.setattr(retag, 'time', MagicMock())
     monkeypatch.setattr(
         retag.lyrics_mod,
         'fetch',
-        lambda *a, **k: retag.lyrics_mod.Lyrics(
-            plain='texto', synced='[00:01.00] texto'
-        ),
+        lambda *a, **k: pytest.fail('the sidecar was right there'),
     )
     embedder = MagicMock()
     monkeypatch.setattr(retag, 'embed_lyrics', embedder)
 
-    cand = retag.LyricsCandidate(path=str(path), has_embedded=True)
+    cand = retag.LyricsCandidate(
+        path=str(path), has_embedded=True, has_sidecar=True
+    )
     stats = retag.apply_lyrics([cand], {str(path): {'name': 'x'}})
 
-    embedder.assert_not_called()
-    assert path.with_suffix('.lrc').exists()
-    assert stats['synced'] == 1
+    embedder.assert_called_once()
+    assert stats['from_sidecar'] == 1
 
 
 def test_a_file_with_no_lyrics_gets_them_embedded(tmp_path, monkeypatch):
