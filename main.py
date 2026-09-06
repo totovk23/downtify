@@ -333,8 +333,49 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument('--report', default='')
     parser.add_argument('--no-musicbrainz', action='store_true')
     parser.add_argument('--no-fingerprint', action='store_true')
+    parser.add_argument('--lyrics', action='store_true')
+    parser.add_argument('--only-lyrics', action='store_true')
     args, _ = parser.parse_known_args()
     return args
+
+
+def _run_lyrics_backfill(root: Path, apply: bool) -> None:
+    """Fill in missing synced lyrics for a library.
+
+    A dry run stays offline and only counts the files with no ``.lrc``
+    beside them, since finding out whether lrclib actually has a given
+    track means asking it once per file.
+    """
+
+    rows = retag.scan(root)
+    candidates = retag.lyrics_candidates(rows)
+    con_letra = sum(1 for c in candidates if c.has_embedded)
+    logger.info(
+        'Letras: {} archivos sin .lrc sincronizado ({} ya traen letra '
+        'embebida, {} sin nada)',
+        len(candidates),
+        con_letra,
+        len(candidates) - con_letra,
+    )
+    if not apply:
+        logger.info(
+            'Simulacro: no se consultó lrclib. Usa --apply para buscar '
+            'y escribir.'
+        )
+        return
+    if not candidates:
+        return
+
+    stats = retag.apply_lyrics(candidates, {r['path']: r for r in rows})
+    logger.info(
+        'Letras: {} sincronizadas nuevas, {} solo texto, {} ya estaban '
+        'completas, {} lrclib no tiene, {} fallidas',
+        stats['synced'],
+        stats['plain_only'],
+        stats['nothing_to_add'],
+        stats['not_found'],
+        stats['failed'],
+    )
 
 
 def _run_retag(args: argparse.Namespace) -> int:
@@ -371,6 +412,11 @@ def _run_retag(args: argparse.Namespace) -> int:
             info['tracks'],
             info['mbid'] or '-',
         )
+
+    if args.lyrics or args.only_lyrics:
+        _run_lyrics_backfill(root, args.apply)
+        if args.only_lyrics:
+            return 0
 
     applied = False
     if args.apply:

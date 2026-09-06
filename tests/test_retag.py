@@ -248,3 +248,119 @@ def test_a_second_retag_finds_nothing_to_change(tmp_path, monkeypatch):
     monkeypatch.setattr(retag, 'scan', lambda root: rows)
     plan = retag.plan(tmp_path, use_musicbrainz=False, use_fingerprint=False)
     assert plan.pending == []
+
+
+# ── lyrics backfill ────────────────────────────────────────────────
+def _mk(tmp_path, name, sidecar=False):
+    path = tmp_path / name
+    path.write_bytes(b'')
+    if sidecar:
+        path.with_suffix('.lrc').write_text('[00:01.00] x', encoding='utf-8')
+    return path
+
+
+def test_files_with_a_sidecar_are_not_candidates(tmp_path, monkeypatch):
+    con = _mk(tmp_path, 'con.mp3', sidecar=True)
+    sin = _mk(tmp_path, 'sin.mp3')
+    monkeypatch.setattr(retag, '_has_embedded_lyrics', lambda _p: False)
+    rows = [{'path': str(con)}, {'path': str(sin)}]
+    cands = retag.lyrics_candidates(rows)
+    assert [c.path for c in cands] == [str(sin)]
+
+
+def test_embedded_lyrics_without_a_sidecar_still_count(tmp_path, monkeypatch):
+    """The curated library's shape: plain lyrics in the tag, no .lrc.
+
+    A synced sidecar is what lets a player follow along, so these files
+    are candidates even though they are not lyric-less.
+    """
+
+    path = _mk(tmp_path, 'song.mp3')
+    monkeypatch.setattr(retag, '_has_embedded_lyrics', lambda _p: True)
+    cands = retag.lyrics_candidates([{'path': str(path)}])
+    assert len(cands) == 1
+    assert cands[0].has_embedded
+
+
+def test_a_dry_run_never_asks_lrclib(tmp_path, monkeypatch):
+    path = _mk(tmp_path, 'song.mp3')
+    monkeypatch.setattr(retag, '_has_embedded_lyrics', lambda _p: False)
+    monkeypatch.setattr(
+        retag.lyrics_mod,
+        'fetch',
+        lambda *a, **k: pytest.fail('a plan must not hit the network'),
+    )
+    retag.lyrics_candidates([{'path': str(path)}])
+
+
+def test_existing_embedded_lyrics_are_not_overwritten(tmp_path, monkeypatch):
+    """Only the sidecar is added; the tag keeps whatever it had."""
+
+    path = _mk(tmp_path, 'song.mp3')
+    monkeypatch.setattr(retag, 'time', MagicMock())
+    monkeypatch.setattr(
+        retag.lyrics_mod,
+        'fetch',
+        lambda *a, **k: retag.lyrics_mod.Lyrics(
+            plain='texto', synced='[00:01.00] texto'
+        ),
+    )
+    embedder = MagicMock()
+    monkeypatch.setattr(retag, 'embed_lyrics', embedder)
+
+    cand = retag.LyricsCandidate(path=str(path), has_embedded=True)
+    stats = retag.apply_lyrics([cand], {str(path): {'name': 'x'}})
+
+    embedder.assert_not_called()
+    assert path.with_suffix('.lrc').exists()
+    assert stats['synced'] == 1
+
+
+def test_a_file_with_no_lyrics_gets_them_embedded(tmp_path, monkeypatch):
+    path = _mk(tmp_path, 'song.mp3')
+    monkeypatch.setattr(retag, 'time', MagicMock())
+    monkeypatch.setattr(
+        retag.lyrics_mod,
+        'fetch',
+        lambda *a, **k: retag.lyrics_mod.Lyrics(
+            plain='texto', synced='[00:01.00] texto'
+        ),
+    )
+    embedder = MagicMock()
+    monkeypatch.setattr(retag, 'embed_lyrics', embedder)
+
+    cand = retag.LyricsCandidate(path=str(path), has_embedded=False)
+    retag.apply_lyrics([cand], {str(path): {'name': 'x'}})
+    embedder.assert_called_once()
+
+
+def test_a_track_lrclib_does_not_have_is_counted_not_crashed(
+    tmp_path, monkeypatch
+):
+    path = _mk(tmp_path, 'instrumental.mp3')
+    monkeypatch.setattr(retag, 'time', MagicMock())
+    monkeypatch.setattr(retag.lyrics_mod, 'fetch', lambda *a, **k: None)
+    cand = retag.LyricsCandidate(path=str(path), has_embedded=False)
+    stats = retag.apply_lyrics([cand], {str(path): {'name': 'x'}})
+    assert stats['not_found'] == 1
+    assert not path.with_suffix('.lrc').exists()
+
+
+def test_a_plain_only_hit_on_a_file_that_has_plain_adds_nothing(
+    tmp_path, monkeypatch
+):
+    """Counted apart from a genuine miss: lrclib answered, there was
+    just nothing worth writing."""
+
+    path = _mk(tmp_path, 'song.mp3')
+    monkeypatch.setattr(retag, 'time', MagicMock())
+    monkeypatch.setattr(
+        retag.lyrics_mod,
+        'fetch',
+        lambda *a, **k: retag.lyrics_mod.Lyrics(plain='texto', synced=None),
+    )
+    cand = retag.LyricsCandidate(path=str(path), has_embedded=True)
+    stats = retag.apply_lyrics([cand], {str(path): {'name': 'x'}})
+    assert stats['nothing_to_add'] == 1
+    assert stats['not_found'] == 0
+    assert not path.with_suffix('.lrc').exists()

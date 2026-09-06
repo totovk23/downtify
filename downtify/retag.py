@@ -21,11 +21,13 @@ Two deliberate constraints:
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
 from loguru import logger
+from mutagen import File as MutagenFile
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3, TALB, TDOR, TDRC, TPE2, TRCK, TXXX, UFID
 from mutagen.mp3 import MP3
@@ -34,7 +36,9 @@ from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
 from . import album as album_mod
+from . import lyrics as lyrics_mod
 from . import musicbrainz
+from .downloader import embed_lyrics
 
 AUDIO_SUFFIXES = {
     '.mp3',
@@ -245,6 +249,12 @@ def read_tags(path: Path) -> Optional[dict[str, Any]]:
     for numeric in ('track_number', 'album_track_total'):
         raw = str(row.get(numeric) or '').strip()
         row[numeric] = int(raw) if raw.isdigit() and int(raw) > 0 else ''
+
+    try:
+        info = MutagenFile(str(path))
+        row['duration'] = int(getattr(info.info, 'length', 0) or 0)
+    except Exception:
+        row['duration'] = 0
 
     artist = row.get('artist') or ''
     row['artists'] = [a.strip() for a in artist.split(';') if a.strip()] or (
@@ -476,3 +486,128 @@ def write_report(plan_obj: RetagPlan, path: Path, applied: bool) -> None:
         json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8'
     )
     logger.info('Retag report written to {}', path)
+
+
+# ── lyrics backfill ────────────────────────────────────────────────
+# lrclib is a free community service; pace the backfill so a few
+# hundred lookups stay neighbourly.
+_LYRICS_MIN_INTERVAL = 0.3
+
+
+@dataclass
+class LyricsCandidate:
+    """A file that has no synced lyrics beside it."""
+
+    path: str
+    has_embedded: bool = False
+    has_sidecar: bool = False
+    got_synced: bool = False
+    got_plain: bool = False
+
+    @property
+    def resolved(self) -> bool:
+        return self.got_synced or self.got_plain
+
+
+def _has_embedded_lyrics(path: Path) -> bool:
+    try:
+        audio = MutagenFile(str(path))
+    except Exception:
+        return False
+    tags = getattr(audio, 'tags', None)
+    if not tags:
+        return False
+    try:
+        keys = [str(k).lower() for k in tags.keys()]
+    except Exception:
+        return False
+    return any(
+        k.startswith('uslt') or k in {'lyrics', '\xa9lyr', 'unsyncedlyrics'}
+        for k in keys
+    )
+
+
+def lyrics_candidates(rows: list[dict[str, Any]]) -> list[LyricsCandidate]:
+    """Files missing a synced ``.lrc`` sidecar.
+
+    Deliberately includes files that already carry embedded lyrics: the
+    embedded copy is plain text, and a synced sidecar is what lets a
+    player follow along. Nothing is fetched here - a dry run stays
+    offline, so the count is of candidates, not of hits.
+    """
+
+    out: list[LyricsCandidate] = []
+    for row in rows:
+        path = Path(row['path'])
+        if path.with_suffix('.lrc').exists():
+            continue
+        out.append(
+            LyricsCandidate(
+                path=str(path),
+                has_embedded=_has_embedded_lyrics(path),
+                has_sidecar=False,
+            )
+        )
+    return out
+
+
+def apply_lyrics(
+    candidates: list[LyricsCandidate],
+    rows_by_path: dict[str, dict[str, Any]],
+    providers: Optional[list[str]] = None,
+) -> dict[str, int]:
+    """Fetch and write lyrics for each candidate. Writes to disk."""
+
+    providers = providers or ['lrclib']
+    stats = {
+        'synced': 0,
+        'plain_only': 0,
+        # lrclib had only plain lyrics for a file that already has
+        # them: a hit, but nothing worth writing.
+        'nothing_to_add': 0,
+        'not_found': 0,
+        'failed': 0,
+    }
+    for candidate in candidates:
+        path = Path(candidate.path)
+        row = rows_by_path.get(candidate.path)
+        if row is None or not path.exists():
+            stats['failed'] += 1
+            continue
+        time.sleep(_LYRICS_MIN_INTERVAL)
+        try:
+            found = lyrics_mod.fetch(row, providers)
+        except Exception:
+            logger.opt(exception=True).warning(
+                'Lyrics lookup crashed for {}', path.name
+            )
+            stats['failed'] += 1
+            continue
+        if found is None or not found.has_any():
+            stats['not_found'] += 1
+            continue
+
+        candidate.got_synced = bool(found.synced)
+        candidate.got_plain = bool(found.plain)
+        try:
+            if candidate.has_embedded and not found.synced:
+                # The file already carries plain lyrics and lrclib has no
+                # synced copy, so there is nothing to write.
+                stats['nothing_to_add'] += 1
+                continue
+            if candidate.has_embedded:
+                # Keep whatever is already embedded and just add the
+                # sidecar, rather than overwriting a good copy.
+                path.with_suffix('.lrc').write_text(
+                    found.synced, encoding='utf-8'
+                )
+            else:
+                embed_lyrics(path, found)
+        except OSError:
+            logger.opt(exception=True).warning(
+                'Could not write lyrics for {}', path.name
+            )
+            stats['failed'] += 1
+            continue
+        stats['synced' if found.synced else 'plain_only'] += 1
+    return stats
