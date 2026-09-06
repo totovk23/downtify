@@ -36,14 +36,30 @@ def fetch(song: dict[str, Any], providers: list[str]) -> Optional[Lyrics]:
             continue
         try:
             result = _PROVIDER_FNS[name](song)
-            if result is None and name == 'lrclib':
-                result = _search_lrclib(song)
+            if name == 'lrclib' and (result is None or not result.synced):
+                # /api/get answers with a single record, and lrclib often
+                # holds several for the same recording - one of the others
+                # may carry the timestamps this one lacks. Only the synced
+                # half is worth taking from it; the exact match keeps its
+                # own plain text.
+                found = _search_lrclib(song)
+                if found and found.synced:
+                    result = _merge(result, found)
+                elif result is None:
+                    result = found
         except Exception:
             logger.exception('Lyrics provider {!r} failed', name)
             continue
         if result and result.has_any():
             return result
     return None
+
+
+def _merge(exact: Optional[Lyrics], found: Lyrics) -> Lyrics:
+    """Timestamps from ``found``, plain text from whichever has it."""
+
+    plain = (exact.plain if exact else None) or found.plain
+    return Lyrics(plain=plain, synced=found.synced)
 
 
 def _fetch_lrclib(song: dict[str, Any]) -> Optional[Lyrics]:
@@ -95,12 +111,15 @@ def _fetch_lrclib(song: dict[str, Any]) -> Optional[Lyrics]:
 
 
 def _search_lrclib(song: dict[str, Any]) -> Optional[Lyrics]:
-    """Looser lookup for when the exact endpoint finds nothing.
+    """Looser lookup used when the exact endpoint disappoints.
 
     ``/api/get`` matches on title, artist, album *and* duration at once,
     so it answers 404 whenever any of them disagrees with lrclib's copy -
-    a different edition, a remaster a few seconds longer. Search matches
-    on title and artist alone, then the closest duration wins.
+    a different edition, a remaster a few seconds longer. It also returns
+    just one record, which may be the plain-text copy of a track lrclib
+    also holds synced under another release. Search matches on title and
+    artist alone; among the takes close enough in duration to be the same
+    recording, a synced one wins, then the closest duration.
     """
 
     artists = song.get('artists') or []
@@ -122,16 +141,27 @@ def _search_lrclib(song: dict[str, Any]) -> Optional[Lyrics]:
     if not isinstance(results, list) or not results:
         return None
 
+    results = [r for r in results if isinstance(r, dict)]
     duration = int(song.get('duration') or 0)
     if duration:
-        results = [r for r in results if isinstance(r, dict)]
-        results.sort(key=lambda r: abs(int(r.get('duration') or 0) - duration))
         # More than a few seconds apart is a different recording, not a
         # different encode of the same one.
-        if abs(int(results[0].get('duration') or 0) - duration) > 8:
-            return None
+        results = [
+            r
+            for r in results
+            if abs(int(r.get('duration') or 0) - duration) <= 8
+        ]
+        results.sort(key=lambda r: abs(int(r.get('duration') or 0) - duration))
+    if not results:
+        return None
 
-    best = results[0]
+    # A record with timestamps beats a closer-fitting one without them:
+    # plain text we can already get from the exact lookup, timestamps are
+    # what the caller came here for.
+    best = next(
+        (r for r in results if (r.get('syncedLyrics') or '').strip()),
+        results[0],
+    )
     plain = (best.get('plainLyrics') or '').strip() or None
     synced = (best.get('syncedLyrics') or '').strip() or None
     if not plain and not synced:
