@@ -32,7 +32,7 @@ from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 from uvicorn import Config, Server
 
-from downtify import __version__, api
+from downtify import __version__, api, retag
 from downtify.downloader import Downloader
 from downtify.monitor import PlaylistMonitorDB, monitor_loop
 
@@ -319,19 +319,82 @@ def _parse_args() -> argparse.Namespace:
     # spotdl-only flags. We accept and ignore the unsupported ones so
     # existing Docker images keep starting cleanly.
     parser.add_argument('mode', nargs='?', default='web')
+    # `retag` takes the library root to repair as a second positional.
+    parser.add_argument('target', nargs='?', default='')
     parser.add_argument('--host', default=DEFAULT_HOST)
     parser.add_argument('--port', type=int, default=DEFAULT_PORT)
     parser.add_argument('--log-level', default='info')
     parser.add_argument('--keep-alive', action='store_true')
     parser.add_argument('--keep-sessions', action='store_true')
     parser.add_argument('--web-use-output-dir', action='store_true')
+    # retag-only flags. Writing is opt-in: without --apply the command
+    # only reports what it would change.
+    parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--report', default='')
+    parser.add_argument('--no-musicbrainz', action='store_true')
+    parser.add_argument('--no-fingerprint', action='store_true')
     args, _ = parser.parse_known_args()
     return args
+
+
+def _run_retag(args: argparse.Namespace) -> int:
+    """Repair album identity across an existing library.
+
+    Dry run unless ``--apply`` is passed, because this rewrites tags in
+    files the user already has in a media server.
+    """
+
+    root = Path(args.target or '').expanduser()
+    if not args.target or not root.is_dir():
+        logger.error(
+            'retag needs an existing directory: downtify retag <ruta>'
+        )
+        return 2
+
+    plan = retag.plan(
+        root,
+        use_musicbrainz=not args.no_musicbrainz,
+        use_fingerprint=not args.no_fingerprint,
+    )
+    logger.info(
+        'Retag plan: {} archivos, {} por cambiar, {} albums',
+        len(plan.changes),
+        len(plan.pending),
+        len(plan.albums),
+    )
+    for key, info in sorted(plan.albums.items()):
+        logger.info(
+            '  {} -> {!r} / {!r} ({} tracks, mbid={})',
+            key,
+            info['album'],
+            info['albumArtist'],
+            info['tracks'],
+            info['mbid'] or '-',
+        )
+
+    applied = False
+    if args.apply:
+        result = retag.apply_plan(plan)
+        applied = True
+        logger.info(
+            'Retag aplicado: {} escritos, {} fallidos',
+            result['written'],
+            result['failed'],
+        )
+    else:
+        logger.info('Simulacro: nada se escribió. Usa --apply para aplicar.')
+
+    if args.report:
+        retag.write_report(plan, Path(args.report), applied)
+    return 0
 
 
 def main() -> None:
     args = _parse_args()
     _setup_logging(args.log_level)
+
+    if args.mode == 'retag':
+        sys.exit(_run_retag(args))
 
     _fix_mime_types()
     app = build_app()
